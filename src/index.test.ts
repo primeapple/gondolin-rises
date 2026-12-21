@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { checkTools, prompt, setup, state } from "./test-fixtures.ts";
+import {
+  checkTools,
+  loadProjectContextFiles,
+  prompt,
+  setup,
+  state,
+} from "./test-fixtures.ts";
 
 test("extension leaves missing config absent", async () => {
   await setup();
@@ -158,6 +164,45 @@ test("sandbox instructions replace only global context and stay fixed across tog
     await writeFile(sandboxPath, "Changed during session\n");
     await h.toggle();
   }
+  await h.emit("session_shutdown");
+});
+
+test("replacing a global symlink preserves project instructions in scope order", async () => {
+  const project = process.cwd();
+  const cwd = path.join(project, "nested");
+  const projectInstructions = path.join(project, "AGENTS.md");
+  await mkdir(cwd);
+  await writeFile(path.join(state.homeDir, "AGENTS.md"), "Ancestor rules");
+  await writeFile(projectInstructions, "Project rules");
+  await writeFile(path.join(cwd, "AGENTS.md"), "Nested rules");
+  await symlink(projectInstructions, path.join(state.configDir, "AGENTS.md"));
+  await writeFile(
+    path.join(state.configDir, "SANDBOX_AGENTS.md"),
+    "Sandbox rules",
+  );
+  await writeFile(
+    path.join(state.configDir, "gondolin-rises.json"),
+    JSON.stringify({
+      _version: 0,
+      mounts: [],
+      sandboxAgentsFile: "SANDBOX_AGENTS.md",
+    }),
+  );
+  process.chdir(cwd);
+  const h = await setup();
+  const result = await h.emit("before_agent_start", {
+    systemPromptOptions: {
+      ...prompt.systemPromptOptions,
+      cwd,
+      contextFiles: loadProjectContextFiles({ cwd, agentDir: state.configDir }),
+    },
+  });
+  const text = result?.systemPrompt ?? "";
+  assert.match(
+    text,
+    /Sandbox rules.*Ancestor rules.*Project rules.*Nested rules/s,
+  );
+  assert.equal(text.match(/Project rules/g)?.length, 1);
   await h.emit("session_shutdown");
 });
 

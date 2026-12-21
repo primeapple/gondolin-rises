@@ -154,6 +154,9 @@ const {
 const { buildSystemPrompt, normalizeBuildSystemPromptOptions } = await import(
   "../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js"
 );
+export const { loadProjectContextFiles } = await import(
+  "@earendil-works/pi-coding-agent"
+);
 mock.module("@earendil-works/pi-coding-agent", {
   namedExports: {
     ...Object.fromEntries(
@@ -164,6 +167,7 @@ mock.module("@earendil-works/pi-coding-agent", {
       ]),
     ),
     getAgentDir: () => state.configDir,
+    loadProjectContextFiles,
   },
 });
 mock.module("@earendil-works/gondolin", {
