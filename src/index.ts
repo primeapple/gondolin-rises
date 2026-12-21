@@ -81,6 +81,7 @@ export default async function (pi: ExtensionAPI) {
     userConfigError?.message,
     userConfig?.secrets,
     userConfig?.guestOnlyDirectories,
+    userConfig?.mountGitWorktreeMetadata,
   );
 
   async function toggleSandbox(ctx: ExtensionContext) {
@@ -184,9 +185,9 @@ export default async function (pi: ExtensionAPI) {
     async execute(id, params, signal, onUpdate, ctx) {
       if (!sandboxEnabled)
         return localRead.execute(id, params, signal, onUpdate);
-      const activeVm = await ensureVm(ctx);
+      const { vm, mountRoots } = await ensureVm(ctx);
       const tool = createReadTool(localCwd, {
-        operations: createGondolinReadOps(activeVm, localCwd, mounts),
+        operations: createGondolinReadOps(vm, localCwd, mountRoots),
       });
       return tool.execute(id, params, signal, onUpdate);
     },
@@ -197,9 +198,9 @@ export default async function (pi: ExtensionAPI) {
     async execute(id, params, signal, onUpdate, ctx) {
       if (!sandboxEnabled)
         return localWrite.execute(id, params, signal, onUpdate);
-      const activeVm = await ensureVm(ctx);
+      const { vm, mountRoots } = await ensureVm(ctx);
       const tool = createWriteTool(localCwd, {
-        operations: createGondolinWriteOps(activeVm, localCwd, mounts),
+        operations: createGondolinWriteOps(vm, localCwd, mountRoots),
       });
       return tool.execute(id, params, signal, onUpdate);
     },
@@ -210,9 +211,9 @@ export default async function (pi: ExtensionAPI) {
     async execute(id, params, signal, onUpdate, ctx) {
       if (!sandboxEnabled)
         return localEdit.execute(id, params, signal, onUpdate);
-      const activeVm = await ensureVm(ctx);
+      const { vm, mountRoots } = await ensureVm(ctx);
       const tool = createEditTool(localCwd, {
-        operations: createGondolinEditOps(activeVm, localCwd, mounts),
+        operations: createGondolinEditOps(vm, localCwd, mountRoots),
       });
       return tool.execute(id, params, signal, onUpdate);
     },
@@ -223,9 +224,9 @@ export default async function (pi: ExtensionAPI) {
     async execute(id, params, signal, onUpdate, ctx) {
       if (!sandboxEnabled)
         return localBash.execute(id, params, signal, onUpdate);
-      const activeVm = await ensureVm(ctx);
+      const { vm } = await ensureVm(ctx);
       const tool = createBashTool(localCwd, {
-        operations: createGondolinBashOps(activeVm, localCwd),
+        operations: createGondolinBashOps(vm, localCwd),
       });
       return tool.execute(id, params, signal, onUpdate);
     },
@@ -234,8 +235,8 @@ export default async function (pi: ExtensionAPI) {
   // Run user `!` commands inside the VM too
   pi.on("user_bash", async (_event, ctx) => {
     if (!sandboxEnabled) return;
-    const activeVm = await ensureVm(ctx);
-    return { operations: createGondolinBashOps(activeVm, localCwd) };
+    const { vm } = await ensureVm(ctx);
+    return { operations: createGondolinBashOps(vm, localCwd) };
   });
 
   // Instruction selection stays fixed even when tool execution switches to host.

@@ -29,6 +29,7 @@ export interface UserSecret {
 export interface UserConfig {
   readonly _version: 0;
   readonly mounts: readonly string[];
+  readonly mountGitWorktreeMetadata?: boolean;
   readonly guestOnlyDirectories?: readonly string[];
   readonly sandboxAgentsFile?: string;
   readonly toggleHotkey?: ToggleHotkey;
@@ -56,6 +57,7 @@ export async function loadUserConfig(
     const {
       _version,
       mounts,
+      mountGitWorktreeMetadata,
       guestOnlyDirectories,
       sandboxAgentsFile,
       secrets,
@@ -63,6 +65,7 @@ export async function loadUserConfig(
     } = config as {
       _version?: unknown;
       mounts?: unknown;
+      mountGitWorktreeMetadata?: unknown;
       guestOnlyDirectories?: unknown;
       sandboxAgentsFile?: unknown;
       secrets?: unknown;
@@ -70,6 +73,12 @@ export async function loadUserConfig(
     };
     if (_version !== 0) throw new Error("_version must be 0");
     if (!Array.isArray(mounts)) throw new Error("mounts must be an array");
+    if (
+      mountGitWorktreeMetadata !== undefined &&
+      typeof mountGitWorktreeMetadata !== "boolean"
+    ) {
+      throw new Error("mountGitWorktreeMetadata must be a boolean");
+    }
     if (
       guestOnlyDirectories !== undefined &&
       (!Array.isArray(guestOnlyDirectories) ||
@@ -172,6 +181,9 @@ export async function loadUserConfig(
     return {
       _version: 0,
       mounts: resolvedMounts,
+      ...(mountGitWorktreeMetadata === undefined
+        ? {}
+        : { mountGitWorktreeMetadata }),
       ...(guestOnlyDirectories === undefined ? {} : { guestOnlyDirectories }),
       ...(resolvedSandboxAgentsFile === undefined
         ? {}

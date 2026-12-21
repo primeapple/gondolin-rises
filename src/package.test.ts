@@ -17,6 +17,7 @@ test("package includes every runtime module", async () => {
   assert.deepEqual(paths.filter((p) => p.startsWith("src/")).sort(), [
     "src/build-config.ts",
     "src/dependencies.ts",
+    "src/git-worktree.ts",
     "src/images.ts",
     "src/index.ts",
     "src/operations.ts",

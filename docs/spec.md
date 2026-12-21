@@ -43,16 +43,24 @@ Read replacement at extension startup. Replace normal global instruction entry f
 Optional `guestOnlyDirectories` in `gondolin-rises.json` lists literal, case-sensitive directory names. Missing field or empty array preserves current mount behavior. Require array of nonblank strings. Reject names equal to `.` or `..`, or containing `/`, `\`, or NUL. Never interpret entries as paths, globs, or regex. Invalid values fail sandbox startup before VM creation; never rewrite config.
 
 - Load rules at extension startup; apply before VM starts. No image rebuild required.
-- Match whole path components at any depth in CWD and every configured host mount, including mounts rooted inside matching directories. No recursive discovery or startup directory walk.
+- Match whole path components at any depth in host mounts, including mounts rooted inside matching directories. No recursive discovery or startup directory walk.
 - Hide matching host entries and descendants from sandbox reads and listings. Guest may create separate writable contents at same paths. Never expose matching host contents. Operations targeting matching paths or symlink aliases must not modify, delete, or rename matching host entries. Renaming shared ancestor directories may move hidden host descendants; no guard or recursive scan required.
 - Symlink aliases and additional mounts must not bypass isolation. Existing mount-root validation and symlink containment remain unchanged.
 - `read`, `write`, `edit`, `bash`, and user `!` commands share isolated view. Paths outside matching subtrees retain existing behavior; guest filesystem outside host mounts stays unchanged.
 - Fresh VM starts with empty isolated contents. Keep guest-created contents while VM is reused across `/sandbox` toggles; discard on VM shutdown. Sandbox-off operations use ordinary host view.
 - No automatic dependency installation or persistent dependency cache. Source and lockfiles outside matching subtrees remain shared and writable.
 
+## Feature: Linked Git worktrees
+
+Optional boolean `mountGitWorktreeMetadata` in `gondolin-rises.json`. Omitted or `false` preserves existing behavior. Invalid value blocks sandbox startup.
+
+- When enabled, inspect session CWD only. Support linked worktree root with metadata in `.git/worktrees/<id>` and absolute or relative Git pointers. Verify worktree registration points back to CWD. No ancestor lookup or extra mounts for normal checkouts or submodules.
+- Mount shared `.git` directory, including worktree registration, writable at original absolute guest path. Never mount another checkout's source automatically. Use normal tool routing, mount validation, ownership translation, and guest-only isolation. No Git command filtering, host Git dependency, or image changes.
+- Fail startup with actionable error if linked metadata is missing, invalid, outside allowed roots, or guest-only rules hide Git pointers or metadata roots. Never start with partial mounts.
+
 ## Feature: Mounted ownership
 
-On CWD and configured host mounts, report host process effective UID as guest root UID `0`. Report matching effective GID as guest root GID `0`. Translate fields independently; preserve unmatched IDs. Apply to shared entries and guest-created isolated entries.
+On host mounts, report host process effective UID as guest root UID `0`. Report matching effective GID as guest root GID `0`. Translate fields independently; preserve unmatched IDs. Apply to shared entries and guest-created isolated entries.
 
 - Path, symlink, and open-file metadata report same ownership. Preserve other metadata and file-type behavior. Translation never changes host data, ownership, or permission bits.
 - Keep guest command identity, root privileges, host access checks, mount containment, and symlink restrictions unchanged. Guest-local files outside host mounts and Gondolin internal mounts remain unchanged. Sandbox off keeps ordinary host view.
@@ -62,7 +70,7 @@ On CWD and configured host mounts, report host process effective UID as guest ro
 
 Guest `HOME` matches host `os.homedir()`. Guest home directory exists. Sandbox shell startup preserves this value, so bare `~` resolves to same absolute path as on host. Applies to default and custom images; no build-config change or image rebuild required.
 
-Home path matching does not change guest username, UID, or GID. Never mount host home automatically. Only CWD and configured mounts expose host files; unmounted home paths remain guest-local. Existing tool path restrictions and mount containment stay unchanged. Never forward full host environment.
+Home path matching does not change guest username, UID, or GID. Never mount host home automatically. Only host mounts expose host files; unmounted home paths remain guest-local. Existing tool path restrictions and mount containment stay unchanged. Never forward full host environment.
 
 ## Feature: Toggle
 
@@ -70,7 +78,7 @@ Sandbox starts on. Start VM in background without blocking Pi input readiness. A
 
 Optional `toggleHotkey` in `gondolin-rises.json` registers sandbox toggle shortcut. Unset by default; no shortcut without field. Require valid pi key identifier; invalid value fails sandbox startup with actionable error. Recommended opt-in: `ctrl+alt+g`, unbound in pi defaults. Config never rewritten. Shortcut uses same state, routing, VM reuse, and warnings as `/sandbox`. Busy shortcut queues one toggle until agent settles; repeated presses while busy keep one pending toggle. Shutdown discards pending toggle.
 
-On: `read`, `write`, `edit`, `bash`, and user `!` commands run inside Gondolin. Mount host session CWD at same absolute guest path; also mount each directory listed in `gondolin-rises.json` at same absolute guest path. CWD and configured mounts must have actual provider roots inside canonical user home or host temp directory, including either directory itself; validate before VM starts. Outside roots fail startup with actionable error; never start VM with partial mount list. All tools may read and write through configured mounts. Gondolin enforces per-mount host symlink containment on access; symlinks escaping mount root cannot access host targets, even within home. Guest filesystem outside home remains accessible. Model prompt identifies VM and says host CWD is mounted there.
+On: `read`, `write`, `edit`, `bash`, and user `!` commands run inside Gondolin. Mount host session CWD at same absolute guest path; also mount configured directories and opted-in Git metadata at same absolute guest paths. Host mounts must have actual provider roots inside canonical user home or host temp directory, including either directory itself; validate before VM starts. Outside roots fail startup with actionable error; never start VM with partial mount list. All tools may read and write through host mounts. Gondolin enforces per-mount host symlink containment on access; symlinks escaping mount root cannot access host targets, even within home. Guest filesystem outside home remains accessible. Model prompt identifies VM and says host CWD is mounted there.
 
 Off: those tools and commands run on host. Model prompt stays unchanged. Status and notification show sandbox state, with host execution warning when off. When on, both show current CWD mount path.
 

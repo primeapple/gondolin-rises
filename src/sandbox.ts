@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/gondolin";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { assertHostDependencies } from "./dependencies.ts";
+import { findLinkedWorktree, verifyLinkedWorktree } from "./git-worktree.ts";
 import { getStartupImage } from "./images.ts";
 import { guestWorkspacePath } from "./operations.ts";
 import { createOwnershipProvider } from "./ownership-provider.ts";
@@ -27,18 +28,20 @@ export function createSandbox(
   mountsError?: string,
   configuredSecrets: Readonly<Record<string, UserSecret>> = {},
   guestOnlyDirectories: readonly string[] = [],
+  mountGitWorktreeMetadata = false,
 ) {
   const hostUid = process.geteuid?.();
   const hostGid = process.getegid?.();
-  let vm: VM | null = null;
-  let vmStarting: Promise<VM> | null = null;
+  type RunningSandbox = { vm: VM; mountRoots: readonly string[] };
+  let running: RunningSandbox | null = null;
+  let vmStarting: Promise<RunningSandbox> | null = null;
   const imageNoticesShown = new Set<string>();
   let stopped = false;
   let closing: Promise<void> | null = null;
 
   async function ensureVm(ctx?: ExtensionContext) {
     if (stopped) throw new Error("Gondolin sandbox shut down");
-    if (vm) return vm;
+    if (running) return running;
     if (vmStarting) return vmStarting;
 
     vmStarting = (async () => {
@@ -107,6 +110,7 @@ export function createSandbox(
 
       if (stopped) throw new Error("Gondolin sandbox shut down");
       let mounts: Record<string, VirtualProvider>;
+      const mountRoots = [...configuredMounts];
       try {
         if (
           hostUid === undefined ||
@@ -124,47 +128,78 @@ export function createSandbox(
           realpathSync(root),
         );
         const names = new Set(guestOnlyDirectories);
-        mounts = Object.fromEntries(
-          [localCwd, ...configuredMounts].map((hostPath) => {
-            const provider = new RealFSProvider(hostPath);
-            const allowed = allowedRoots.some((root) => {
-              const relative = path.relative(root, provider.rootPath);
-              return (
-                relative !== ".." &&
-                !relative.startsWith(`..${path.sep}`) &&
-                !path.isAbsolute(relative)
-              );
-            });
-            if (!allowed) {
-              throw new Error(
-                `Cannot mount ${hostPath}: resolves outside user home and temp directory (${allowedRoots.join(", ")}). Use a directory inside home or temp.`,
-              );
-            }
-            const rootShadowed = [hostPath, provider.rootPath].some((root) =>
-              root.split(path.sep).some((part) => names.has(part)),
+        const createMount = (hostPath: string) => {
+          const provider = new RealFSProvider(hostPath);
+          const allowed = allowedRoots.some((root) => {
+            const relative = path.relative(root, provider.rootPath);
+            return (
+              relative !== ".." &&
+              !relative.startsWith(`..${path.sep}`) &&
+              !path.isAbsolute(relative)
             );
-            return [
-              guestWorkspacePath(hostPath),
-              createOwnershipProvider(
-                names.size === 0
-                  ? provider
-                  : new ShadowProvider(provider, {
-                      writeMode: "tmpfs",
-                      shouldShadow: ({ path: entryPath }) =>
-                        rootShadowed ||
-                        entryPath.split("/").some((part) => names.has(part)),
-                    }),
-                hostUid,
-                hostGid,
-              ),
-            ];
-          }),
+          });
+          if (!allowed) {
+            throw new Error(
+              `Cannot mount ${hostPath}: resolves outside user home and temp directory (${allowedRoots.join(", ")}). Use a directory inside home or temp.`,
+            );
+          }
+          const rootShadowed = [hostPath, provider.rootPath].some((root) =>
+            root.split(path.sep).some((part) => names.has(part)),
+          );
+          return {
+            rootPath: provider.rootPath,
+            mounted: createOwnershipProvider(
+              names.size === 0
+                ? provider
+                : new ShadowProvider(provider, {
+                    writeMode: "tmpfs",
+                    shouldShadow: ({ path: entryPath }) =>
+                      rootShadowed ||
+                      entryPath.split("/").some((part) => names.has(part)),
+                  }),
+              hostUid,
+              hostGid,
+            ),
+          };
+        };
+        mounts = Object.fromEntries(
+          [localCwd, ...mountRoots].map((hostPath) => [
+            guestWorkspacePath(hostPath),
+            createMount(hostPath).mounted,
+          ]),
         );
+        if (mountGitWorktreeMetadata) {
+          try {
+            const worktree = await findLinkedWorktree(localCwd);
+            if (worktree) {
+              const { rootPath, mounted } = createMount(worktree.commonDir);
+              await verifyLinkedWorktree(
+                localCwd,
+                worktree,
+                rootPath,
+                mounts[mountPath],
+                mounted,
+              );
+              mounts[guestWorkspacePath(worktree.commonDir)] = mounted;
+              if (!mountRoots.includes(worktree.commonDir))
+                mountRoots.push(worktree.commonDir);
+            }
+          } catch (error) {
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            throw new Error(
+              `Cannot mount Git worktree metadata: ${detail}
+Repair the worktree, check guestOnlyDirectories, or disable mountGitWorktreeMetadata.`,
+              { cause: error },
+            );
+          }
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         ctx?.ui.notify(message, "error");
         throw error;
       }
+      if (stopped) throw new Error("Gondolin sandbox shut down");
       const homePath = guestWorkspacePath(os.homedir());
       const created = await VM.create({
         ...(imagePath ? { sandbox: { imagePath } } : {}),
@@ -179,7 +214,7 @@ export function createSandbox(
         await created.close();
         throw error;
       }
-      vm = created;
+      running = { vm: created, mountRoots };
       if (stopped) throw new Error("Gondolin sandbox shut down");
       ctx?.ui.setStatus(
         "gondolin",
@@ -189,7 +224,7 @@ export function createSandbox(
         `Gondolin VM ready. Host CWD mounted at same guest path: ${mountPath}`,
         "info",
       );
-      return created;
+      return running;
     })();
 
     try {
@@ -208,9 +243,9 @@ export function createSandbox(
       );
       // Startup errors belong to the caller; any created VM still needs cleanup.
       await vmStarting?.catch(() => {});
-      const activeVm = vm;
-      vm = null;
-      if (activeVm) await activeVm.close();
+      const active = running;
+      running = null;
+      await active?.vm.close();
     })();
     return closing;
   }

@@ -91,6 +91,20 @@ Set `GITHUB_TOKEN` in pi's host environment. Guest sees placeholder in `GH_TOKEN
 
 When off, `read`, `write`, `edit`, `bash`, and user `!` commands run directly on host, without VM isolation. Status and notification show current state.
 
+### Linked Git worktrees
+
+To use Git in a linked worktree, start Pi at the worktree root and opt in through `gondolin-rises.json`:
+
+```json
+{
+  "_version": 0,
+  "mounts": [],
+  "mountGitWorktreeMetadata": true
+}
+```
+
+This mounts the shared `.git` directory, not the main checkout. The VM writes to live Git metadata, including refs, config, and hooks shared with the host and other worktrees. Other checkout files remain unmounted unless listed in `mounts`. Mount validation and guest-only isolation still apply.
+
 ### Guest-only directories
 
 Optional `guestOnlyDirectories` in `gondolin-rises.json` hides host dependency directories and gives guest separate writable contents at same paths:
